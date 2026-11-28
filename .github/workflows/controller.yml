@@ -76,12 +76,21 @@ jobs:
       - name: Checkout repository
         uses: actions/checkout@v4
 
-      - name: Set up QEMU
-        uses: docker/setup-qemu-action@v3
-        with:
-          # binfmt from the Harbor Docker Hub proxy-cache (anonymous pull), pinned by tag + index
-          # digest instead of docker.io/tonistiigi/binfmt:latest (cluster-services-1470).
-          image: harbor.support.tools/dockerhub/tonistiigi/binfmt:qemu-v10.2.3-68@sha256:400a4873b838d1b89194d982c45e5fb3cda4593fbfd7e08a02e76b03b21166f0
+      # arm64 QEMU is registered on the runner NODE by the cluster-services DaemonSet
+      # arc-systems/binfmt-qemu (cluster-services-1226). docker/setup-qemu-action used to register
+      # every emulator kernel-wide on the shared runner node from this job (cluster-services-1941).
+      # This step registers nothing and runs nothing privileged: it only checks that linux/arm64
+      # runs, with busybox from the Harbor Docker Hub proxy pinned to its arm64 platform digest.
+      - name: Check arm64 emulation (registered by the runner node)
+        run: |
+          set -euo pipefail
+          probe=harbor.support.tools/dockerhub/library/busybox:1.37.0@sha256:d82c2ab94640ded77cf76514ce6a84870761105058a4a9e51b05a8a79be97a6c
+          got="$(docker run --rm --platform linux/arm64 "$probe" uname -m 2>&1)" || true
+          if [ "$got" != aarch64 ]; then
+            echo "::error::linux/arm64 does not run on this runner node (uname -m: ${got:-none}). The cluster-services DaemonSet arc-systems/binfmt-qemu registers it; CI must not register binfmt itself."
+            exit 1
+          fi
+          echo "linux/arm64 runs under QEMU on this node (uname -m: $got)"
 
       - name: Set up Docker Buildx
         uses: docker/setup-buildx-action@v3
